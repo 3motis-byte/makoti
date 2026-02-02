@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>まことの橋</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Hiragino Kaku Gothic ProN', 'メイリオ', sans-serif;
+            overflow: hidden;
+            touch-action: manipulation;
+        }
+
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            max-width: 480px;
+            aspect-ratio: 9/16;
+        }
+
+        #gameCanvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            border-radius: 8px;
+        }
+
+        #ui {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+
+        #score {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        #stage {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: #fff;
+            font-size: 20px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        #highScore {
+            position: absolute;
+            top: 50px;
+            left: 20px;
+            color: #ffd700;
+            font-size: 16px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        #bestStage {
+            position: absolute;
+            top: 50px;
+            right: 20px;
+            color: #ffd700;
+            font-size: 14px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            white-space: nowrap;
+        }
+
+        #judge {
+            position: absolute;
+            top: 35%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 42px;
+            font-weight: bold;
+            opacity: 0;
+            transition: opacity 0.1s, transform 0.1s;
+            text-shadow: 3px 3px 6px rgba(0,0,0,0.7);
+            white-space: nowrap;
+        }
+
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0,0,0,0.8);
+            color: #fff;
+            pointer-events: auto;
+        }
+
+        #startScreen h1 {
+            font-size: 48px;
+            margin-bottom: 20px;
+            color: #ff6b6b;
+            text-shadow: 3px 3px 6px rgba(0,0,0,0.5);
+        }
+
+        #startScreen p, #gameOverScreen p {
+            font-size: 18px;
+            margin: 10px 0;
+            opacity: 0.9;
+        }
+
+        #gameOverScreen h2 {
+            font-size: 36px;
+            color: #ff6b6b;
+            margin-bottom: 20px;
+        }
+
+        #gameOverScreen .finalScore {
+            font-size: 28px;
+            color: #ffd700;
+            margin: 15px 0;
+        }
+
+        .tapHint {
+            margin-top: 40px;
+            font-size: 16px;
+            opacity: 0.7;
+            animation: pulse 1.5s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 0.5; }
+            50% { opacity: 1; }
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        <div id="ui">
+            <div id="score">0</div>
+            <div id="stage">Stage 1</div>
+            <div id="highScore">Best: 0</div>
+            <div id="bestStage"></div>
+            <div id="judge"></div>
+        </div>
+
+        <div id="startScreen">
+            <h1>まことの橋</h1>
+            <p>長押しで橋を伸ばす</p>
+            <p>離すと橋が倒れる</p>
+            <p>ギリギリを狙え！</p>
+            <p class="tapHint">タップでスタート</p>
+        </div>
+
+        <div id="gameOverScreen" class="hidden">
+            <h2>ゲームオーバー</h2>
+            <p class="finalScore">スコア: <span id="finalScore">0</span></p>
+            <p>到達: Stage <span id="finalStage">1</span></p>
+            <p class="tapHint">タップでリトライ</p>
+        </div>
+    </div>
+
+    <script>
+        // ===== 定数 =====
+        const GRAVITY = 0.5;
+        const BRIDGE_GROW_SPEED = 4;
+        const WALK_SPEED = 3;
+        const BRIDGE_FALL_SPEED = 5;
+
+        // ===== Canvas初期化 =====
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('gameContainer');
+
+        function resizeCanvas() {
+            const rect = container.getBoundingClientRect();
+            canvas.width = rect.width * window.devicePixelRatio;
+            canvas.height = rect.height * window.devicePixelRatio;
+            ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // ===== UI要素 =====
+        const scoreEl = document.getElementById('score');
+        const stageEl = document.getElementById('stage');
+        const highScoreEl = document.getElementById('highScore');
+        const bestStageEl = document.getElementById('bestStage');
+        const judgeEl = document.getElementById('judge');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScoreEl = document.getElementById('finalScore');
+        const finalStageEl = document.getElementById('finalStage');
+
+        // ===== ゲーム状態 =====
+        let gameState = 'start';
+        let score = 0;
+        let stage = 1;
+        let highScore = parseInt(localStorage.getItem('makotoBridgeHighScore')) || 0;
+        let maxStage = parseInt(localStorage.getItem('makotoBridgeMaxStage')) || 1;
+        let isNewBestStage = false;
+        let bestStagePulse = 0;
+
+        highScoreEl.textContent = `Best: ${highScore}`;
+
+        // プラットフォーム
+        let currentPlatform = { x: 0, width: 100 };
+        let nextPlatform = { x: 0, width: 0 };
+        let cameraX = 0;
+
+        // 橋
+        let bridge = { length: 0, angle: -90, fallen: false };
+        let bridgeCracks = [];
+
+        // プレイヤー
+        let player = { x: 0, y: 0, walking: false, falling: false, vy: 0, expression: 'normal' };
+
+        // 入力
+        let isHolding = false;
+
+        // ===== サウンド =====
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        let audioCtx = null;
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new AudioContext();
+            }
+        }
+
+        function playSound(type) {
+            if (!audioCtx) return;
+
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            switch(type) {
+                case 'grow':
+                    oscillator.frequency.value = 200 + bridge.length;
+                    gainNode.gain.value = 0.1;
+                    oscillator.start();
+                    oscillator.stop(audioCtx.currentTime + 0.05);
+                    break;
+                case 'fall':
+                    oscillator.frequency.value = 300;
+                    oscillator.frequency.linearRampToValueAtTime(100, audioCtx.currentTime + 0.3);
+                    gainNode.gain.value = 0.2;
+                    oscillator.start();
+                    oscillator.stop(audioCtx.currentTime + 0.3);
+                    break;
+                case 'walk':
+                    oscillator.frequency.value = 400;
+                    gainNode.gain.value = 0.05;
+                    oscillator.start();
+                    oscillator.stop(audioCtx.currentTime + 0.05);
+                    break;
+                case 'success':
+                    oscillator.type = 'sine';
+                    oscillator.frequency.value = 523;
+                    gainNode.gain.value = 0.2;
+                    oscillator.start();
+                    oscillator.frequency.setValueAtTime(659, audioCtx.currentTime + 0.1);
+                    oscillator.stop(audioCtx.currentTime + 0.2);
+                    break;
+                case 'perfect':
+                    oscillator.type = 'sine';
+                    oscillator.frequency.value = 523;
+                    gainNode.gain.value = 0.3;
+                    oscillator.start();
+                    setTimeout(() => {
+                        const osc2 = audioCtx.createOscillator();
+                        const gain2 = audioCtx.createGain();
+                        osc2.connect(gain2);
+                        gain2.connect(audioCtx.destination);
+                        osc2.frequency.value = 659;
+                        gain2.gain.value = 0.3;
+                        osc2.start();
+                        osc2.stop(audioCtx.currentTime + 0.15);
+                    }, 100);
+                    setTimeout(() => {
+                        const osc3 = audioCtx.createOscillator();
+                        const gain3 = audioCtx.createGain();
+                        osc3.connect(gain3);
+                        gain3.connect(audioCtx.destination);
+                        osc3.frequency.value = 784;
+                        gain3.gain.value = 0.3;
+                        osc3.start();
+                        osc3.stop(audioCtx.currentTime + 0.2);
+                    }, 200);
+                    oscillator.stop(audioCtx.currentTime + 0.1);
+                    break;
+                case 'gameOver':
+                    oscillator.type = 'sawtooth';
+                    oscillator.frequency.value = 200;
+                    oscillator.frequency.linearRampToValueAtTime(50, audioCtx.currentTime + 0.5);
+                    gainNode.gain.value = 0.2;
+                    gainNode.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.5);
+                    oscillator.start();
+                    oscillator.stop(audioCtx.currentTime + 0.5);
+                    break;
+            }
+        }
+
+        // ===== ゲームロジック =====
+        function getCanvasSize() {
+            const rect = container.getBoundingClientRect();
+            return { width: rect.width, height: rect.height };
+        }
+
+        function initGame() {
+            const size = getCanvasSize();
+            score = 0;
+            stage = 1;
+            isNewBestStage = false;
+            bestStagePulse = 0;
+
+            currentPlatform = { x: 50, width: 100 };
+            generateNextPlatform();
+
+            bridge = { length: 0, angle: -90, fallen: false };
+            bridgeCracks = [];
+
+            const groundY = size.height - 100;
+            player = {
+                x: currentPlatform.x + currentPlatform.width - 30,
+                y: groundY,
+                walking: false,
+                falling: false,
+                vy: 0,
+                expression: 'normal'
+            };
+
+            cameraX = 0;
+
+            updateUI();
+        }
+
+        function generateNextPlatform() {
+            const size = getCanvasSize();
+            const minGap = 50 + stage * 5;
+            const maxGap = 100 + stage * 10;
+            const gap = minGap + Math.random() * (maxGap - minGap);
+
+            const minWidth = Math.max(40, 80 - stage * 3);
+            const maxWidth = Math.max(60, 120 - stage * 3);
+            const width = minWidth + Math.random() * (maxWidth - minWidth);
+
+            nextPlatform = {
+                x: currentPlatform.x + currentPlatform.width + gap,
+                width: width
+            };
+        }
+
+        function updateUI() {
+            scoreEl.textContent = score;
+            stageEl.textContent = `Stage ${stage}`;
+            highScoreEl.textContent = `Best: ${highScore}`;
+
+            if (isNewBestStage) {
+                bestStagePulse += 0.15;
+                const alpha = 0.7 + Math.sin(bestStagePulse) * 0.3;
+                bestStageEl.textContent = `🔥 自己ベスト！`;
+                bestStageEl.style.opacity = alpha;
+                bestStageEl.style.color = '#ff6b6b';
+            } else if (stage === maxStage && maxStage > 1) {
+                bestStageEl.textContent = `★ 最高記録タイ`;
+                bestStageEl.style.opacity = 1;
+                bestStageEl.style.color = '#ffd700';
+            } else {
+                bestStageEl.textContent = `Max: Stage ${maxStage}`;
+                bestStageEl.style.opacity = 0.8;
+                bestStageEl.style.color = '#ffd700';
+            }
+        }
+
+        function showJudge(rank) {
+            const judgeTexts = {
+                'PERFECT': '卍まこち卍',
+                'GREAT': '尾田きもちい！',
+                'OK': 'まこと！'
+            };
+
+            const colors = {
+                'PERFECT': '#ff00ff',
+                'GREAT': '#00ffff',
+                'OK': '#00ff00'
+            };
+
+            judgeEl.textContent = judgeTexts[rank];
+            judgeEl.style.color = colors[rank];
+            judgeEl.style.opacity = 1;
+            judgeEl.style.transform = 'translate(-50%, -50%) scale(1.2)';
+
+            setTimeout(() => {
+                judgeEl.style.transform = 'translate(-50%, -50%) scale(1)';
+            }, 100);
+
+            setTimeout(() => {
+                judgeEl.style.opacity = 0;
+            }, 800);
+        }
+
+        function startHold() {
+            if (gameState !== 'playing') return;
+            if (bridge.fallen || player.walking || player.falling) return;
+
+            initAudio();
+            isHolding = true;
+            player.expression = 'charging';
+        }
+
+        function endHold() {
+            if (!isHolding) return;
+            isHolding = false;
+
+            if (bridge.length > 0) {
+                bridge.fallen = true;
+                playSound('fall');
+                player.expression = 'normal';
+            }
+        }
+
+        function update() {
+            if (gameState !== 'playing') return;
+
+            const size = getCanvasSize();
+            const groundY = size.height - 100;
+
+            // 橋を伸ばす
+            if (isHolding && !bridge.fallen && !player.walking && !player.falling) {
+                bridge.length += BRIDGE_GROW_SPEED;
+                if (bridge.length % 10 < BRIDGE_GROW_SPEED) {
+                    playSound('grow');
+                }
+            }
+
+            // 橋が倒れる
+            if (bridge.fallen && bridge.angle < 0) {
+                bridge.angle += BRIDGE_FALL_SPEED;
+                if (bridge.angle >= 0) {
+                    bridge.angle = 0;
+                    player.walking = true;
+                    playSound('walk');
+                }
+            }
+
+            // プレイヤーが歩く
+            if (player.walking && !player.falling) {
+                player.x += WALK_SPEED;
+
+                if (player.x % 20 < WALK_SPEED) {
+                    playSound('walk');
+                }
+
+                const bridgeStartX = currentPlatform.x + currentPlatform.width - cameraX;
+                const bridgeEndX = bridgeStartX + bridge.length;
+
+                // 橋の終端に到達
+                if (player.x >= bridgeEndX - 10) {
+                    const actualBridgeEnd = currentPlatform.x + currentPlatform.width + bridge.length;
+
+                    // 次のプラットフォームに乗れるか判定
+                    if (actualBridgeEnd >= nextPlatform.x && actualBridgeEnd <= nextPlatform.x + nextPlatform.width) {
+                        // 成功判定（手前側ギリギリほど高スコア）
+                        const platformStart = nextPlatform.x;
+                        const platformWidth = nextPlatform.width;
+                        const distFromStart = actualBridgeEnd - platformStart;
+
+                        let rank;
+                        if (distFromStart <= platformWidth * 0.08) {
+                            rank = 'PERFECT';
+                            score += 100;
+                            player.expression = 'smug';
+                            // 橋にヒビを追加
+                            generateBridgeCracks(5);
+                        } else if (distFromStart <= platformWidth * 0.25) {
+                            rank = 'GREAT';
+                            score += 50;
+                            player.expression = 'smug';
+                            // 橋にヒビを追加
+                            generateBridgeCracks(3);
+                        } else {
+                            rank = 'OK';
+                            score += 10;
+                            player.expression = 'normal';
+                        }
+
+                        showJudge(rank);
+                        if (rank === 'PERFECT') {
+                            playSound('perfect');
+                        } else {
+                            playSound('success');
+                        }
+
+                        // 次のステージへ
+                        setTimeout(() => {
+                            stage++;
+
+                            // 最高ステージ更新チェック
+                            if (stage > maxStage) {
+                                maxStage = stage;
+                                localStorage.setItem('makotoBridgeMaxStage', maxStage);
+                                isNewBestStage = true;
+                            }
+
+                            if (score > highScore) {
+                                highScore = score;
+                                localStorage.setItem('makotoBridgeHighScore', highScore);
+                            }
+
+                            // プラットフォーム移動
+                            currentPlatform = { ...nextPlatform };
+                            generateNextPlatform();
+
+                            // カメラ移動
+                            cameraX = currentPlatform.x - 50;
+
+                            // プレイヤーリセット
+                            player.x = currentPlatform.x + currentPlatform.width - 30 - cameraX;
+                            player.walking = false;
+                            player.expression = 'normal';
+                            bridge = { length: 0, angle: -90, fallen: false };
+                            bridgeCracks = [];
+
+                            updateUI();
+                        }, 500);
+
+                        player.walking = false;
+                    } else {
+                        // 落下
+                        player.falling = true;
+                        player.vy = 0;
+                        player.expression = 'surprised';
+                        playSound('gameOver');
+                    }
+                }
+            }
+
+            // 落下処理
+            if (player.falling) {
+                player.vy += GRAVITY;
+                player.y += player.vy;
+
+                if (player.y > size.height + 100) {
+                    gameOver();
+                }
+            }
+
+            updateUI();
+        }
+
+        function generateBridgeCracks(count) {
+            bridgeCracks = [];
+            for (let i = 0; i < count; i++) {
+                bridgeCracks.push({
+                    pos: Math.random() * 0.8 + 0.1,
+                    angle: (Math.random() - 0.5) * 60,
+                    length: Math.random() * 8 + 4
+                });
+            }
+        }
+
+        function drawCharacter(x, y, expression) {
+            ctx.save();
+            ctx.translate(x, y);
+
+            const bodyHeight = 30;
+            const headSize = 22;
+
+            // 体（黒いシャツ）
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(-10, -bodyHeight, 20, bodyHeight);
+
+            // 足
+            ctx.fillStyle = '#2d2d2d';
+            ctx.fillRect(-8, 0, 6, 10);
+            ctx.fillRect(2, 0, 6, 10);
+
+            // 頭（丸い形）
+            ctx.fillStyle = '#ffdbac';
+            ctx.beginPath();
+            ctx.arc(0, -bodyHeight - headSize, headSize, 0, Math.PI * 2);
+            ctx.fill();
+
+            // ピンクのほっぺ
+            ctx.fillStyle = 'rgba(255, 150, 150, 0.5)';
+            ctx.beginPath();
+            ctx.ellipse(-14, -bodyHeight - headSize + 5, 5, 3, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(14, -bodyHeight - headSize + 5, 5, 3, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 金髪（頭の上に乗せる - 後ろ髪）
+            ctx.fillStyle = '#f4d03f';
+            ctx.beginPath();
+            ctx.moveTo(-22, -bodyHeight - headSize);
+            ctx.quadraticCurveTo(-25, -bodyHeight - headSize - 25, -5, -bodyHeight - headSize - 28);
+            ctx.quadraticCurveTo(0, -bodyHeight - headSize - 30, 5, -bodyHeight - headSize - 28);
+            ctx.quadraticCurveTo(25, -bodyHeight - headSize - 25, 22, -bodyHeight - headSize);
+            ctx.quadraticCurveTo(20, -bodyHeight - headSize + 5, 18, -bodyHeight - headSize + 3);
+            ctx.lineTo(18, -bodyHeight - headSize - 5);
+            ctx.quadraticCurveTo(0, -bodyHeight - headSize - 15, -18, -bodyHeight - headSize - 5);
+            ctx.lineTo(-18, -bodyHeight - headSize + 3);
+            ctx.quadraticCurveTo(-20, -bodyHeight - headSize + 5, -22, -bodyHeight - headSize);
+            ctx.fill();
+
+            // 前髪
+            ctx.fillStyle = '#f4d03f';
+            ctx.beginPath();
+            ctx.moveTo(-16, -bodyHeight - headSize - 10);
+            ctx.quadraticCurveTo(-14, -bodyHeight - headSize + 2, -10, -bodyHeight - headSize + 5);
+            ctx.lineTo(-5, -bodyHeight - headSize + 3);
+            ctx.quadraticCurveTo(-2, -bodyHeight - headSize - 5, 0, -bodyHeight - headSize + 4);
+            ctx.quadraticCurveTo(2, -bodyHeight - headSize - 5, 5, -bodyHeight - headSize + 3);
+            ctx.lineTo(10, -bodyHeight - headSize + 5);
+            ctx.quadraticCurveTo(14, -bodyHeight - headSize + 2, 16, -bodyHeight - headSize - 10);
+            ctx.quadraticCurveTo(5, -bodyHeight - headSize - 15, 0, -bodyHeight - headSize - 14);
+            ctx.quadraticCurveTo(-5, -bodyHeight - headSize - 15, -16, -bodyHeight - headSize - 10);
+            ctx.fill();
+
+            // 表情による目の変化
+            const eyeY = -bodyHeight - headSize;
+
+            if (expression === 'surprised') {
+                // 驚いた目（大きな丸）
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(-7, eyeY, 6, 0, Math.PI * 2);
+                ctx.arc(7, eyeY, 6, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(-7, eyeY, 3, 0, Math.PI * 2);
+                ctx.arc(7, eyeY, 3, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 開いた口
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.ellipse(0, eyeY + 13, 5, 7, 0, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (expression === 'smug') {
+                // ドヤ顔（ニヤリ目）
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(-11, eyeY);
+                ctx.quadraticCurveTo(-7, eyeY - 3, -3, eyeY);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(3, eyeY);
+                ctx.quadraticCurveTo(7, eyeY - 3, 11, eyeY);
+                ctx.stroke();
+
+                // ニヤリ口
+                ctx.beginPath();
+                ctx.moveTo(-6, eyeY + 12);
+                ctx.quadraticCurveTo(0, eyeY + 18, 6, eyeY + 12);
+                ctx.stroke();
+            } else if (expression === 'charging') {
+                // 集中顔
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(-7, eyeY, 3, 0, Math.PI * 2);
+                ctx.arc(7, eyeY, 3, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 眉を下げる
+                ctx.strokeStyle = '#8B4513';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(-12, eyeY - 8);
+                ctx.lineTo(-3, eyeY - 6);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(12, eyeY - 8);
+                ctx.lineTo(3, eyeY - 6);
+                ctx.stroke();
+
+                // ムッとした口
+                ctx.strokeStyle = '#000';
+                ctx.beginPath();
+                ctx.moveTo(-4, eyeY + 12);
+                ctx.lineTo(4, eyeY + 12);
+                ctx.stroke();
+            } else {
+                // 通常の目
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(-7, eyeY, 3, 0, Math.PI * 2);
+                ctx.arc(7, eyeY, 3, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 通常の口
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(-4, eyeY + 12);
+                ctx.quadraticCurveTo(0, eyeY + 15, 4, eyeY + 12);
+                ctx.stroke();
+            }
+
+            // メガネ
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            // 左レンズ
+            ctx.beginPath();
+            ctx.ellipse(-7, eyeY, 8, 6, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            // 右レンズ
+            ctx.beginPath();
+            ctx.ellipse(7, eyeY, 8, 6, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            // ブリッジ
+            ctx.beginPath();
+            ctx.moveTo(-1, eyeY);
+            ctx.lineTo(1, eyeY);
+            ctx.stroke();
+            // テンプル（つる）
+            ctx.beginPath();
+            ctx.moveTo(-15, eyeY);
+            ctx.lineTo(-20, eyeY - 2);
+            ctx.moveTo(15, eyeY);
+            ctx.lineTo(20, eyeY - 2);
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        function draw() {
+            const size = getCanvasSize();
+            const groundY = size.height - 100;
+
+            // 背景
+            const gradient = ctx.createLinearGradient(0, 0, 0, size.height);
+            gradient.addColorStop(0, '#1a1a2e');
+            gradient.addColorStop(1, '#16213e');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, size.width, size.height);
+
+            // 地面
+            ctx.fillStyle = '#0f3460';
+            ctx.fillRect(0, groundY, size.width, size.height - groundY);
+
+            // 現在のプラットフォーム
+            ctx.fillStyle = '#e94560';
+            ctx.fillRect(
+                currentPlatform.x - cameraX,
+                groundY - 20,
+                currentPlatform.width,
+                20 + size.height - groundY
+            );
+
+            // 次のプラットフォーム
+            ctx.fillStyle = '#e94560';
+            ctx.fillRect(
+                nextPlatform.x - cameraX,
+                groundY - 20,
+                nextPlatform.width,
+                20 + size.height - groundY
+            );
+
+            // 橋
+            if (bridge.length > 0) {
+                const bridgeStartX = currentPlatform.x + currentPlatform.width - cameraX;
+                const bridgeStartY = groundY - 20;
+
+                ctx.save();
+                ctx.translate(bridgeStartX, bridgeStartY);
+                ctx.rotate((bridge.angle * Math.PI) / 180);
+
+                ctx.fillStyle = '#8B4513';
+                ctx.fillRect(0, -8, bridge.length, 8);
+
+                // 橋のディテール
+                ctx.fillStyle = '#654321';
+                for (let i = 10; i < bridge.length; i += 20) {
+                    ctx.fillRect(i, -6, 3, 4);
+                }
+
+                // ヒビの描画
+                if (bridgeCracks.length > 0) {
+                    ctx.strokeStyle = '#3d2314';
+                    ctx.lineWidth = 1;
+                    for (const crack of bridgeCracks) {
+                        const crackX = crack.pos * bridge.length;
+                        ctx.save();
+                        ctx.translate(crackX, -4);
+                        ctx.rotate((crack.angle * Math.PI) / 180);
+                        ctx.beginPath();
+                        ctx.moveTo(0, -crack.length / 2);
+                        ctx.lineTo(0, crack.length / 2);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+
+                ctx.restore();
+            }
+
+            // プレイヤー
+            if (!player.falling) {
+                drawCharacter(player.x, groundY - 20, player.expression);
+            } else {
+                ctx.save();
+                ctx.translate(player.x, player.y);
+                ctx.rotate(player.vy * 0.05);
+                drawCharacter(0, 0, player.expression);
+                ctx.restore();
+            }
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function gameOver() {
+            gameState = 'gameOver';
+            finalScoreEl.textContent = score;
+            finalStageEl.textContent = stage;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        function startGame() {
+            initAudio();
+            gameState = 'playing';
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            initGame();
+        }
+
+        // イベントリスナー
+        function handleStart(e) {
+            e.preventDefault();
+            if (gameState === 'start') {
+                startGame();
+            } else if (gameState === 'gameOver') {
+                startGame();
+            } else if (gameState === 'playing') {
+                startHold();
+            }
+        }
+
+        function handleEnd(e) {
+            e.preventDefault();
+            endHold();
+        }
+
+        // タッチイベント
+        container.addEventListener('touchstart', handleStart, { passive: false });
+        container.addEventListener('touchend', handleEnd, { passive: false });
+
+        // マウスイベント
+        container.addEventListener('mousedown', handleStart);
+        container.addEventListener('mouseup', handleEnd);
+        container.addEventListener('mouseleave', handleEnd);
+
+        // キーボード
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && !e.repeat) {
+                handleStart(e);
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.code === 'Space') {
+                handleEnd(e);
+            }
+        });
+
+        // ゲーム開始
+        gameLoop();
+    </script>
+</body>
+</html>
